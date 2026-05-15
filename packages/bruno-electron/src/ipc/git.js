@@ -1,7 +1,7 @@
 const { ipcMain, dialog } = require('electron');
 const fs = require('fs');
 const { exec } = require('child_process');
-const { cloneGitRepository, cloneSparseCollection, downloadCollectionFromGit, getCollectionGitRootPath, getCollectionGitRepoUrl, fetchRemotes, fetchChanges, fetchRemoteBranches, getCollectionGitBranches, addRemote, getChangedFilesInCollectionGit, stageChanges, commitChanges, getCurrentGitBranch, pushGitChanges, getUnstagedFileDiff, getStagedFileDiff, discardChanges, initGit, getBehindCount } = require('../utils/git');
+const { cloneGitRepository, cloneSparseCollection, downloadCollectionFromGit, getCollectionGitRootPath, getCollectionGitRepoUrl, fetchRemotes, fetchChanges, fetchRemoteBranches, getCollectionGitBranches, addRemote, getChangedFilesInCollectionGit, stageChanges, commitChanges, getCurrentGitBranch, pushGitChanges, getUnstagedFileDiff, getStagedFileDiff, discardChanges, initGit, getBehindCount, getSparseCheckoutStatus, enableSparseCheckoutForPath, disableSparseCheckout } = require('../utils/git');
 const path = require('path');
 const { uuid } = require('../utils/common');
 const { createDirectory, removeDirectory } = require('../utils/filesystem');
@@ -468,6 +468,50 @@ const registerGitIpc = (mainWindow) => {
         await addRemote({ gitRootPath, remoteName: 'origin', remoteUrl: url });
       }
       return url;
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  });
+
+  ipcMain.handle('renderer:get-git-sparse-status', async (event, collectionPath) => {
+    try {
+      const gitRootPath = getCollectionGitRootPath(collectionPath);
+      if (!gitRootPath) return { enabled: false, paths: [], available: false };
+      const status = await getSparseCheckoutStatus(gitRootPath);
+      const relativeCollectionPath = path.relative(gitRootPath, collectionPath).replace(/\\/g, '/');
+      const atRoot = !relativeCollectionPath || relativeCollectionPath === '.' || relativeCollectionPath === '';
+      return {
+        enabled: status.enabled,
+        paths: status.paths,
+        available: !atRoot,
+        atRoot,
+        gitRootPath,
+        collectionRelative: relativeCollectionPath
+      };
+    } catch (error) {
+      return { enabled: false, paths: [], available: false };
+    }
+  });
+
+  ipcMain.handle('renderer:git-enable-sparse-checkout', async (event, collectionPath) => {
+    try {
+      const gitRootPath = getCollectionGitRootPath(collectionPath);
+      if (!gitRootPath) throw new Error('Not a git repository');
+      const relativeCollectionPath = path.relative(gitRootPath, collectionPath).replace(/\\/g, '/');
+      if (!relativeCollectionPath || relativeCollectionPath === '.' || relativeCollectionPath === '') {
+        throw new Error('Collection is at the git root — sparse checkout would hide everything.');
+      }
+      return await enableSparseCheckoutForPath(gitRootPath, relativeCollectionPath);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  });
+
+  ipcMain.handle('renderer:git-disable-sparse-checkout', async (event, collectionPath) => {
+    try {
+      const gitRootPath = getCollectionGitRootPath(collectionPath);
+      if (!gitRootPath) throw new Error('Not a git repository');
+      return await disableSparseCheckout(gitRootPath);
     } catch (error) {
       return Promise.reject(error);
     }

@@ -11,7 +11,8 @@ import {
   IconCloudUpload,
   IconArrowBackUp,
   IconAlertTriangle,
-  IconFile
+  IconFile,
+  IconFilter
 } from '@tabler/icons';
 import { updateCollectionGitConfig } from 'providers/ReduxStore/slices/collections';
 import { saveCollectionSettings } from 'providers/ReduxStore/slices/collections/actions';
@@ -118,6 +119,8 @@ const GitSettings = ({ collection }) => {
   const [pullStrategy, setPullStrategy] = useState('rebase');
   const [isPulling, setIsPulling] = useState(false);
   const [remoteUpdate, setRemoteUpdate] = useState(null);
+  const [sparseStatus, setSparseStatus] = useState({ enabled: false, paths: [], available: false, atRoot: false, collectionRelative: '' });
+  const [isTogglingSparse, setIsTogglingSparse] = useState(false);
 
   const remoteUrlDirty = remoteUrl.trim() !== originalRemoteUrl.trim();
   const settingsDirty
@@ -201,6 +204,47 @@ const GitSettings = ({ collection }) => {
     }
   }, [collection.pathname]);
 
+  const loadSparseStatus = useCallback(async () => {
+    try {
+      const status = await ipcRenderer.invoke('renderer:get-git-sparse-status', collection.pathname);
+      setSparseStatus(status || { enabled: false, paths: [], available: false });
+    } catch {
+      setSparseStatus({ enabled: false, paths: [], available: false });
+    }
+  }, [collection.pathname]);
+
+  const handleEnableSparse = async () => {
+    const msg = `Enable sparse checkout?\n\nOnly files under "${sparseStatus.collectionRelative}/" will remain in your working tree. `
+      + `Other folders (e.g. Java code) will be removed from disk but kept in git history.\n\nPull will only update Bruno files going forward.`;
+    if (!window.confirm(msg)) return;
+    setIsTogglingSparse(true);
+    try {
+      await ipcRenderer.invoke('renderer:git-enable-sparse-checkout', collection.pathname);
+      toast.success('Sparse checkout enabled');
+      await loadSparseStatus();
+      await loadChangedFiles();
+    } catch (error) {
+      toast.error(error.message || 'Failed to enable sparse checkout');
+    } finally {
+      setIsTogglingSparse(false);
+    }
+  };
+
+  const handleDisableSparse = async () => {
+    if (!window.confirm('Disable sparse checkout? All repo files will be restored on disk on the next pull/checkout.')) return;
+    setIsTogglingSparse(true);
+    try {
+      await ipcRenderer.invoke('renderer:git-disable-sparse-checkout', collection.pathname);
+      toast.success('Sparse checkout disabled');
+      await loadSparseStatus();
+      await loadChangedFiles();
+    } catch (error) {
+      toast.error(error.message || 'Failed to disable sparse checkout');
+    } finally {
+      setIsTogglingSparse(false);
+    }
+  };
+
   const checkRemoteUpdates = useCallback(async () => {
     try {
       const result = await ipcRenderer.invoke('renderer:git-check-remote-updates', collection.pathname);
@@ -225,6 +269,7 @@ const GitSettings = ({ collection }) => {
     loadChangedFiles();
     loadBranches();
     checkRemoteUpdates();
+    loadSparseStatus();
   }, [collection.pathname]);
 
   useEffect(() => {
@@ -498,6 +543,56 @@ const GitSettings = ({ collection }) => {
                   {savingSettings ? 'Saving…' : 'Save settings'}
                 </Button>
               </div>
+            </Section>
+
+            <Section
+              icon={IconFilter}
+              title="Sparse checkout"
+              defaultOpen={!sparseStatus.enabled && sparseStatus.available}
+              badge={sparseStatus.enabled ? 'on' : null}
+            >
+              {sparseStatus.atRoot ? (
+                <p className="field-hint">
+                  Collection sits at the git root — sparse checkout isn't applicable here.
+                </p>
+              ) : (
+                <>
+                  {sparseStatus.enabled ? (
+                    <>
+                      <p className="field-hint">
+                        Working tree is restricted to:
+                      </p>
+                      <ul className="field-hint" style={{ paddingLeft: '1rem', margin: '0.25rem 0 0.75rem' }}>
+                        {(sparseStatus.paths || []).map((p) => (
+                          <li key={p}><code>{p}</code></li>
+                        ))}
+                      </ul>
+                      <p className="field-hint">
+                        Pulls update only these paths. Push works as usual for files inside them.
+                      </p>
+                      <div className="section-actions">
+                        <Button variant="secondary" disabled={isTogglingSparse} onClick={handleDisableSparse}>
+                          {isTogglingSparse ? 'Working…' : 'Disable sparse checkout'}
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <p className="field-hint">
+                        Currently your repo checks out everything (including non-Bruno files like Java code).
+                        Enable sparse checkout to keep only{' '}
+                        <code>{sparseStatus.collectionRelative || '<this collection>'}/</code>{' '}
+                        in the working tree. Pull will stop overwriting other folders.
+                      </p>
+                      <div className="section-actions">
+                        <Button variant="primary" disabled={isTogglingSparse || !sparseStatus.available} onClick={handleEnableSparse}>
+                          {isTogglingSparse ? 'Working…' : 'Sync only this collection'}
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                </>
+              )}
             </Section>
 
             <Section icon={IconCloudDownload} title="Pull from remote" defaultOpen={true}>

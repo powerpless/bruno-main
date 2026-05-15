@@ -731,6 +731,49 @@ const cloneGitRepository = async (win, data) => {
   });
 };
 
+const isSparseCheckoutEnabled = (gitRootPath) => {
+  try {
+    return fs.existsSync(path.join(gitRootPath, '.git', 'info', 'sparse-checkout'));
+  } catch {
+    return false;
+  }
+};
+
+const getSparseCheckoutPaths = async (gitRootPath) => {
+  return new Promise((resolve) => {
+    const git = getSimpleGitInstanceForPath(gitRootPath);
+    git.raw(['sparse-checkout', 'list'], (err, out) => {
+      if (err) {
+        resolve([]);
+        return;
+      }
+      const lines = (out || '').split('\n').map((l) => l.trim()).filter(Boolean);
+      resolve(lines);
+    });
+  });
+};
+
+const getSparseCheckoutStatus = async (gitRootPath) => {
+  const enabled = isSparseCheckoutEnabled(gitRootPath);
+  if (!enabled) return { enabled: false, paths: [] };
+  const paths = await getSparseCheckoutPaths(gitRootPath);
+  return { enabled: true, paths };
+};
+
+const enableSparseCheckoutForPath = async (gitRootPath, relativePath) => {
+  const git = getSimpleGitInstanceForPath(gitRootPath);
+  const normalized = relativePath.replace(/\\/g, '/').replace(/\/+$/, '') + '/';
+  await git.raw(['sparse-checkout', 'init', '--no-cone']);
+  await git.raw(['sparse-checkout', 'set', '--no-cone', normalized]);
+  return { enabled: true, paths: [normalized] };
+};
+
+const disableSparseCheckout = async (gitRootPath) => {
+  const git = getSimpleGitInstanceForPath(gitRootPath);
+  await git.raw(['sparse-checkout', 'disable']);
+  return { enabled: false, paths: [] };
+};
+
 const cloneSparseCollection = async (win, { url, path: targetPath, collectionPath, processUid, branch }) => {
   const git = simpleGit(targetPath);
   git.outputHandler(handleGitOutput({ win, processUid, sendStdout: true }));
@@ -1850,6 +1893,9 @@ module.exports = {
   getRenamedFileDiff,
   cloneGitRepository,
   cloneSparseCollection,
+  getSparseCheckoutStatus,
+  enableSparseCheckoutForPath,
+  disableSparseCheckout,
   downloadCollectionFromGit,
   fetchChanges,
   fetchRemotes,
