@@ -493,15 +493,24 @@ const registerGitIpc = (mainWindow) => {
     }
   });
 
-  ipcMain.handle('renderer:git-enable-sparse-checkout', async (event, collectionPath) => {
+  ipcMain.handle('renderer:git-enable-sparse-checkout', async (event, payload) => {
     try {
+      // Backward-compat: allow passing just a string (collectionPath) like before.
+      const collectionPath = typeof payload === 'string' ? payload : payload?.collectionPath;
+      const customPaths = typeof payload === 'string' ? null : payload?.paths;
+
       const gitRootPath = getCollectionGitRootPath(collectionPath);
       if (!gitRootPath) throw new Error('Not a git repository');
-      const relativeCollectionPath = path.relative(gitRootPath, collectionPath).replace(/\\/g, '/');
-      if (!relativeCollectionPath || relativeCollectionPath === '.' || relativeCollectionPath === '') {
-        throw new Error('Collection is at the git root — sparse checkout would hide everything.');
+
+      let pathsToUse = Array.isArray(customPaths) ? customPaths.filter(Boolean) : [];
+      if (pathsToUse.length === 0) {
+        const relativeCollectionPath = path.relative(gitRootPath, collectionPath).replace(/\\/g, '/');
+        if (!relativeCollectionPath || relativeCollectionPath === '.' || relativeCollectionPath === '') {
+          throw new Error('Collection is at the git root — sparse checkout would hide everything.');
+        }
+        pathsToUse = [relativeCollectionPath];
       }
-      return await enableSparseCheckoutForPath(gitRootPath, relativeCollectionPath);
+      return await enableSparseCheckoutForPath(gitRootPath, pathsToUse);
     } catch (error) {
       return Promise.reject(error);
     }

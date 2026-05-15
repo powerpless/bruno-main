@@ -760,12 +760,19 @@ const getSparseCheckoutStatus = async (gitRootPath) => {
   return { enabled: true, paths };
 };
 
-const enableSparseCheckoutForPath = async (gitRootPath, relativePath) => {
+const enableSparseCheckoutForPath = async (gitRootPath, relativePathOrPaths) => {
   const git = getSimpleGitInstanceForPath(gitRootPath);
-  const normalized = relativePath.replace(/\\/g, '/').replace(/\/+$/, '') + '/';
+  const inputs = Array.isArray(relativePathOrPaths) ? relativePathOrPaths : [relativePathOrPaths];
+  const normalized = inputs
+    .map((p) => String(p || '').trim())
+    .filter(Boolean)
+    .map((p) => p.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '') + '/');
+  if (normalized.length === 0) {
+    throw new Error('At least one path is required for sparse checkout');
+  }
   await git.raw(['sparse-checkout', 'init', '--no-cone']);
-  await git.raw(['sparse-checkout', 'set', '--no-cone', normalized]);
-  return { enabled: true, paths: [normalized] };
+  await git.raw(['sparse-checkout', 'set', '--no-cone', ...normalized]);
+  return { enabled: true, paths: normalized };
 };
 
 const disableSparseCheckout = async (gitRootPath) => {

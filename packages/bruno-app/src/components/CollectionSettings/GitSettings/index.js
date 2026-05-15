@@ -121,6 +121,7 @@ const GitSettings = ({ collection }) => {
   const [remoteUpdate, setRemoteUpdate] = useState(null);
   const [sparseStatus, setSparseStatus] = useState({ enabled: false, paths: [], available: false, atRoot: false, collectionRelative: '' });
   const [isTogglingSparse, setIsTogglingSparse] = useState(false);
+  const [sparsePathsInput, setSparsePathsInput] = useState('');
 
   const remoteUrlDirty = remoteUrl.trim() !== originalRemoteUrl.trim();
   const settingsDirty
@@ -207,19 +208,39 @@ const GitSettings = ({ collection }) => {
   const loadSparseStatus = useCallback(async () => {
     try {
       const status = await ipcRenderer.invoke('renderer:get-git-sparse-status', collection.pathname);
-      setSparseStatus(status || { enabled: false, paths: [], available: false });
+      const safe = status || { enabled: false, paths: [], available: false };
+      setSparseStatus(safe);
+      // Pre-fill the editable field: if already enabled, show current paths; else the auto-detected one.
+      if (safe.enabled && safe.paths && safe.paths.length > 0) {
+        setSparsePathsInput(safe.paths.join('\n'));
+      } else if (safe.collectionRelative) {
+        setSparsePathsInput(safe.collectionRelative + '/');
+      }
     } catch {
       setSparseStatus({ enabled: false, paths: [], available: false });
     }
   }, [collection.pathname]);
 
+  const parseSparsePaths = (text) =>
+    String(text || '')
+      .split(/[\n,]+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+
   const handleEnableSparse = async () => {
-    const msg = `Enable sparse checkout?\n\nOnly files under "${sparseStatus.collectionRelative}/" will remain in your working tree. `
-      + `Other folders (e.g. Java code) will be removed from disk but kept in git history.\n\nPull will only update Bruno files going forward.`;
+    const paths = parseSparsePaths(sparsePathsInput);
+    if (paths.length === 0) {
+      toast.error('Specify at least one path');
+      return;
+    }
+    const msg = `Enable sparse checkout?\n\nOnly files under the following paths will remain in your working tree:\n  ${paths.join('\n  ')}\n\nOther folders will be removed from disk but kept in git history.`;
     if (!window.confirm(msg)) return;
     setIsTogglingSparse(true);
     try {
-      await ipcRenderer.invoke('renderer:git-enable-sparse-checkout', collection.pathname);
+      await ipcRenderer.invoke('renderer:git-enable-sparse-checkout', {
+        collectionPath: collection.pathname,
+        paths
+      });
       toast.success('Sparse checkout enabled');
       await loadSparseStatus();
       await loadChangedFiles();
@@ -557,40 +578,46 @@ const GitSettings = ({ collection }) => {
                 </p>
               ) : (
                 <>
-                  {sparseStatus.enabled ? (
+                  {sparseStatus.enabled && (
                     <>
-                      <p className="field-hint">
-                        Working tree is restricted to:
-                      </p>
+                      <p className="field-hint">Currently active paths:</p>
                       <ul className="field-hint" style={{ paddingLeft: '1rem', margin: '0.25rem 0 0.75rem' }}>
                         {(sparseStatus.paths || []).map((p) => (
                           <li key={p}><code>{p}</code></li>
                         ))}
                       </ul>
-                      <p className="field-hint">
-                        Pulls update only these paths. Push works as usual for files inside them.
-                      </p>
-                      <div className="section-actions">
-                        <Button variant="secondary" disabled={isTogglingSparse} onClick={handleDisableSparse}>
-                          {isTogglingSparse ? 'Working…' : 'Disable sparse checkout'}
-                        </Button>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <p className="field-hint">
-                        Currently your repo checks out everything (including non-Bruno files like Java code).
-                        Enable sparse checkout to keep only{' '}
-                        <code>{sparseStatus.collectionRelative || '<this collection>'}/</code>{' '}
-                        in the working tree. Pull will stop overwriting other folders.
-                      </p>
-                      <div className="section-actions">
-                        <Button variant="primary" disabled={isTogglingSparse || !sparseStatus.available} onClick={handleEnableSparse}>
-                          {isTogglingSparse ? 'Working…' : 'Sync only this collection'}
-                        </Button>
-                      </div>
                     </>
                   )}
+
+                  <label className="field-label">Paths to include (one per line)</label>
+                  <textarea
+                    className="textbox"
+                    rows={3}
+                    spellCheck={false}
+                    placeholder={sparseStatus.collectionRelative ? `${sparseStatus.collectionRelative}/` : 'path/to/folder/'}
+                    value={sparsePathsInput}
+                    onChange={(e) => setSparsePathsInput(e.target.value)}
+                    style={{ fontFamily: 'monospace', resize: 'vertical' }}
+                  />
+                  <p className="field-hint">
+                    Relative to the git root. Trailing <code>/</code> means "this folder and everything inside".
+                    Auto-detected current collection: <code>{sparseStatus.collectionRelative || '?'}/</code>.
+                  </p>
+
+                  <div className="section-actions">
+                    <Button
+                      variant="primary"
+                      disabled={isTogglingSparse || !sparseStatus.available || parseSparsePaths(sparsePathsInput).length === 0}
+                      onClick={handleEnableSparse}
+                    >
+                      {isTogglingSparse ? 'Working…' : (sparseStatus.enabled ? 'Update sparse paths' : 'Enable sparse checkout')}
+                    </Button>
+                    {sparseStatus.enabled && (
+                      <Button variant="secondary" disabled={isTogglingSparse} onClick={handleDisableSparse}>
+                        Disable
+                      </Button>
+                    )}
+                  </div>
                 </>
               )}
             </Section>
